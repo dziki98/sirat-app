@@ -524,36 +524,59 @@
         }
         const { jsPDF } = window.jspdf;
         const docPdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-        docPdf.setFontSize(14);
-        docPdf.setTextColor(16, 28, 53);
-        docPdf.text('REKAP SURAT - SIRAT', 14, 16);
-        docPdf.setFontSize(9);
-        docPdf.setTextColor(53, 87, 131);
-        docPdf.text(`Tanggal Cetak: ${formatDateID(new Date().toISOString())}`, 14, 22);
 
         const groups = {};
         filteredArchive.forEach((l) => {
           const key = l.institutionId || l.institutionCode || 'LAINNYA';
           if (!groups[key]) {
+            const instObj = state.institutions.find((i) => i.id === l.institutionId);
             groups[key] = {
-              name: l.institutionName || l.institutionCode || 'Tanpa Lembaga',
-              code: l.institutionCode || '-',
+              name: instObj?.name || l.institutionName || l.institutionCode || 'Tanpa Lembaga',
+              code: instObj?.code || l.institutionCode || '-',
+              logo: instObj?.logo || '',
               items: [],
             };
           }
           groups[key].items.push(l);
         });
 
-        let currentY = 30;
+        const groupList = Object.values(groups);
+        if (groupList.length === 0) {
+          return showToast('Tidak ada data surat untuk diekspor.', 'error');
+        }
+
         const headers = [['No', 'Nomor Surat', 'Tanggal', 'Jenis Surat', 'Perihal', 'Status']];
-        Object.values(groups).forEach((group, groupIdx) => {
-          if (currentY > 250) {
+        groupList.forEach((group, groupIdx) => {
+          if (groupIdx > 0) {
             docPdf.addPage();
-            currentY = 20;
           }
+
+          let textStartX = 14;
+          if (group.logo) {
+            try {
+              const imgFormat = group.logo.includes('image/png') ? 'PNG' : 'JPEG';
+              docPdf.addImage(group.logo, imgFormat, 14, 12, 16, 16);
+              textStartX = 34;
+            } catch (e) {
+              textStartX = 14;
+            }
+          }
+
+          docPdf.setFontSize(14);
+          docPdf.setTextColor(16, 28, 53);
+          docPdf.text('Rekap Nomor Surat Keluar', textStartX, 18);
+
           docPdf.setFontSize(11);
           docPdf.setTextColor(16, 28, 53);
-          docPdf.text(`${groupIdx + 1}. ${group.name} (${group.code})`, 14, currentY);
+          docPdf.text(group.name, textStartX, 24);
+
+          docPdf.setFontSize(8.5);
+          docPdf.setTextColor(53, 87, 131);
+          docPdf.text(`Tanggal Cetak: ${formatDateID(new Date().toISOString())}`, textStartX, 29);
+
+          docPdf.setDrawColor(16, 28, 53);
+          docPdf.setLineWidth(0.5);
+          docPdf.line(14, 32, 196, 32);
 
           const rows = group.items.map((l, idx) => [
             idx + 1,
@@ -567,13 +590,11 @@
           docPdf.autoTable({
             head: headers,
             body: rows,
-            startY: currentY + 4,
+            startY: 36,
             styles: { fontSize: 8, cellPadding: 2.5 },
             headStyles: { fillColor: [16, 28, 53], textColor: [232, 237, 244] },
             alternateRowStyles: { fillColor: [232, 237, 244] },
           });
-
-          currentY = docPdf.lastAutoTable.finalY + 10;
         });
 
         docPdf.save(`rekap-surat-sirat-${new Date().toISOString().slice(0, 10)}.pdf`);
