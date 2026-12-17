@@ -14,6 +14,13 @@
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
   <style>
     body { font-family: 'Inter', sans-serif; }
+    select.sirat-select-dark {
+      color-scheme: dark;
+    }
+    select.sirat-select-dark option {
+      background-color: #101C35;
+      color: #E8EDF4;
+    }
   </style>
 </head>
 <body class="bg-[#101C35] text-[#E8EDF4] antialiased">
@@ -478,7 +485,7 @@
       ];
 
       const cardClass = isDark ? 'bg-[#1D3155]/45 border-[#355783]/45 text-[#E8EDF4]' : 'bg-[#FFFFFF] border-[#A9B8CA]/50 text-[#101C35] shadow-sm';
-      const inputClass = `w-full px-3.5 py-2.5 rounded-xl border text-sm outline-none transition-all focus:ring-2 focus:ring-[#355783] ${isDark ? 'bg-[#101C35]/70 border-[#355783]/60 text-[#E8EDF4] placeholder-[#A9B8CA]/50' : 'bg-[#E8EDF4]/40 border-[#A9B8CA] text-[#101C35] placeholder-[#355783]/50'}`;
+      const inputClass = `w-full px-3.5 py-2.5 rounded-xl border text-sm outline-none transition-all focus:ring-2 focus:ring-[#355783] ${isDark ? 'bg-[#101C35]/70 border-[#355783]/60 text-[#E8EDF4] placeholder-[#A9B8CA]/50 sirat-select-dark' : 'bg-[#E8EDF4]/40 border-[#A9B8CA] text-[#101C35] placeholder-[#355783]/50'}`;
 
       return (
         <div className={`min-h-screen flex transition-colors duration-300 ${isDark ? 'bg-[#101C35] text-[#E8EDF4]' : 'bg-[#E8EDF4] text-[#101C35]'}`}>
@@ -695,7 +702,14 @@
                         <div>
                           <label className="text-xs font-semibold block mb-1.5">Lembaga</label>
                           <select value={letterForm.institutionId} onChange={(e) => setLetterForm({ ...letterForm, institutionId: e.target.value })} className={inputClass}>
-                            {state.institutions.map((i) => <option key={i.id} value={i.id} className="text-[#101C35]">{i.name} ({i.code})</option>)}
+                            {state.institutions.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.code})</option>)}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="text-xs font-semibold block mb-1.5">Jenis Surat</label>
+                          <select value={letterForm.letterTypeId} onChange={(e) => setLetterForm({ ...letterForm, letterTypeId: e.target.value })} className={inputClass}>
+                            <option value="">-- Umum / Tanpa Kode --</option>
+                            {state.letterTypes.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.code})</option>)}
                           </select>
                         </div>
                         <div>
@@ -790,7 +804,7 @@
                     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                       <div className={`lg:col-span-2 p-6 rounded-2xl border space-y-4 ${cardClass}`}>
                         <select value={selectedConfigInstId} onChange={(e) => setSelectedConfigInstId(e.target.value)} className={inputClass}>
-                          {state.institutions.map((i) => <option key={i.id} value={i.id} className="text-[#101C35]">{i.name} ({i.code})</option>)}
+                          {state.institutions.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.code})</option>)}
                         </select>
                         {currentConfig && (
                           <>
@@ -821,8 +835,8 @@
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                     <form onSubmit={handleGenerateAI} className={`p-6 rounded-2xl border space-y-4 ${cardClass}`}>
                       <select value={aiForm.institutionId} onChange={(e) => setAiForm({ ...aiForm, institutionId: e.target.value })} className={inputClass}>
-                        <option value="" className="text-[#101C35]">-- Pilih Lembaga --</option>
-                        {state.institutions.map((i) => <option key={i.id} value={i.id} className="text-[#101C35]">{i.name}</option>)}
+                        <option value="">-- Pilih Lembaga --</option>
+                        {state.institutions.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
                       </select>
                       <input type="text" value={aiForm.subject} onChange={(e) => setAiForm({ ...aiForm, subject: e.target.value })} placeholder="Perihal *" className={inputClass} />
                       <input type="text" value={aiForm.recipient} onChange={(e) => setAiForm({ ...aiForm, recipient: e.target.value })} placeholder="Tujuan Surat" className={inputClass} />
@@ -855,8 +869,8 @@
                   <div className={`p-4 rounded-2xl border grid grid-cols-1 sm:grid-cols-2 gap-3 ${cardClass}`}>
                     <input type="text" value={archiveSearch} onChange={(e) => setArchiveSearch(e.target.value)} placeholder="Cari nomor atau perihal..." className={inputClass} />
                     <select value={archiveInstFilter} onChange={(e) => setArchiveInstFilter(e.target.value)} className={inputClass}>
-                      <option value="ALL" className="text-[#101C35]">Semua Lembaga</option>
-                      {state.institutions.map((i) => <option key={i.id} value={i.id} className="text-[#101C35]">{i.name}</option>)}
+                      <option value="ALL">Semua Lembaga</option>
+                      {state.institutions.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
                     </select>
                   </div>
                   <div className={`rounded-2xl border overflow-hidden ${cardClass}`}>
