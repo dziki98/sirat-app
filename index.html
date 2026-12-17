@@ -1,0 +1,952 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SIRAT - Smart Letter Administration System</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    body { font-family: 'Inter', sans-serif; }
+  </style>
+</head>
+<body class="bg-[#101C35] text-[#E8EDF4] antialiased">
+  <div id="root"></div>
+
+  <!-- Firebase SDK (ES Module) -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getFirestore, doc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyC2SV52_c-UvlzEHj0yxEya0_isIkNPMaY",
+      authDomain: "sirat-app-9d920.firebaseapp.com",
+      projectId: "sirat-app-9d920",
+      storageBucket: "sirat-app-9d920.firebasestorage.app",
+      messagingSenderId: "566328846748",
+      appId: "1:566328846748:web:45e5451f2664dc5b7f4059",
+      measurementId: "G-H7X9N2249H"
+    };
+
+    try {
+      const app = initializeApp(firebaseConfig);
+      window.siratFirebase = {
+        db: getFirestore(app),
+        doc,
+        setDoc,
+        onSnapshot
+      };
+      window.dispatchEvent(new Event('sirat-firebase-ready'));
+    } catch (err) {
+      console.error("Gagal inisialisasi Firebase:", err);
+      window.siratFirebase = null;
+    }
+  </script>
+
+  <!-- Aplikasi SIRAT (React + Babel) -->
+  <script type="text/babel">
+    const { useState, useEffect, useMemo, useRef } = React;
+
+    const STORAGE_KEY = 'sirat_app_state_v1';
+    const FIRESTORE_DOC_PATH = ['sirat_data', 'main_state'];
+    const ROMAN_MONTHS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
+
+    const DEFAULT_LETTER_TYPES_SUGGESTIONS = [
+      { name: 'Surat Undangan', code: 'UND', description: 'Undangan rapat, kegiatan, atau acara resmi' },
+      { name: 'Surat Tugas', code: 'ST', description: 'Penugasan pegawai atau guru untuk kegiatan tertentu' },
+      { name: 'Surat Keterangan', code: 'SKET', description: 'Keterangan aktif, domisili, atau status lainnya' },
+      { name: 'Surat Permohonan', code: 'PERM', description: 'Permohonan izin, bantuan, atau kerjasama' },
+      { name: 'Surat Pemberitahuan', code: 'PBR', description: 'Pemberitahuan resmi kepada internal/eksternal' },
+      { name: 'Surat Keputusan', code: 'SK', description: 'Keputusan resmi pimpinan lembaga' },
+      { name: 'Surat Edaran', code: 'SE', description: 'Edaran kebijakan atau informasi umum' },
+      { name: 'Surat Pengantar', code: 'PENG', description: 'Pengantar berkas atau dokumen resmi' },
+    ];
+
+    const INITIAL_DATA = {
+      theme: 'dark',
+      institutions: [],
+      letterTypes: [],
+      numberingConfigs: {},
+      numberingCounters: {},
+      letters: [],
+      activityLogs: [],
+    };
+
+    const formatDateID = (isoDate) => {
+      if (!isoDate) return '-';
+      const d = new Date(isoDate);
+      if (isNaN(d.getTime())) return isoDate;
+      return d.toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' });
+    };
+
+    const formatDateTimeID = (isoDate) => {
+      if (!isoDate) return '-';
+      const d = new Date(isoDate);
+      if (isNaN(d.getTime())) return isoDate;
+      return d.toLocaleString('id-ID', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    };
+
+    const generateId = () =>
+      (typeof crypto !== 'undefined' && crypto.randomUUID)
+        ? crypto.randomUUID()
+        : 'id-' + Math.random().toString(36).substring(2, 11) + Date.now().toString(36);
+
+    function copyToClipboard(text) {
+      if (!text) return false;
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.style.position = 'fixed';
+        textarea.style.left = '-9999px';
+        document.body.appendChild(textarea);
+        textarea.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(textarea);
+        return ok;
+      } catch (err) {
+        return false;
+      }
+    }
+
+    function buildLetterNumber({ seq, digits = 3, format = '{NO}/{KODE}/{BLN}/{THN}', institutionCode = 'LEMB', typeCode = 'SRT', monthFormat = 'roman', date = new Date() }) {
+      const paddedSeq = String(seq).padStart(Number(digits) || 3, '0');
+      const monthIdx = date.getMonth();
+      const monthStr = monthFormat === 'roman' ? ROMAN_MONTHS[monthIdx] : String(monthIdx + 1).padStart(2, '0');
+      const yearStr = String(date.getFullYear());
+      return format
+        .replaceAll('{NO}', paddedSeq)
+        .replaceAll('{KODE}', institutionCode || 'LEMB')
+        .replaceAll('{JENIS}', typeCode || 'SRT')
+        .replaceAll('{BLN}', monthStr)
+        .replaceAll('{THN}', yearStr);
+    }
+
+    function getPeriodKey(resetPolicy, date = new Date()) {
+      if (resetPolicy === 'yearly') return String(date.getFullYear());
+      if (resetPolicy === 'monthly') return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+      return 'ALL';
+    }
+
+    const LucideIcon = ({ name, className = "w-4 h-4" }) => {
+      const ref = useRef(null);
+      useEffect(() => {
+        if (window.lucide && ref.current) {
+          ref.current.innerHTML = `<i data-lucide="${name}" class="${className}"></i>`;
+          window.lucide.createIcons({ root: ref.current });
+        }
+      }, [name, className]);
+      return <span ref={ref} className="inline-flex items-center justify-center shrink-0" />;
+    };
+
+    const SiratLogo = ({ className = 'w-9 h-9' }) => (
+      <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" className={className}>
+        <defs>
+          <linearGradient id="siratGrad" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+            <stop stopColor="#355783" />
+            <stop offset="1" stopColor="#101C35" />
+          </linearGradient>
+        </defs>
+        <rect width="64" height="64" rx="16" fill="url(#siratGrad)" />
+        <path d="M16 22C16 19.7909 17.7909 18 20 18H44C46.2091 18 48 19.7909 48 22V42C48 44.2091 46.2091 46 44 46H20C17.7909 46 16 44.2091 16 42V22Z" stroke="#E8EDF4" strokeWidth="2.5" />
+        <path d="M17.5 20.5L32 33L46.5 20.5" stroke="#A9B8CA" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+        <circle cx="44" cy="40" r="6" fill="#355783" stroke="#E8EDF4" strokeWidth="2" />
+        <path d="M41.5 40L43.2 41.7L46.5 38.3" stroke="#E8EDF4" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+
+    const MonthlyBarChart = ({ data, isDark }) => {
+      const maxVal = Math.max(1, ...data.map((d) => d.count));
+      return (
+        <div className="w-full">
+          <div className="flex items-end justify-between gap-2 h-52 pt-4">
+            {data.map((item) => {
+              const pct = Math.round((item.count / maxVal) * 100);
+              return (
+                <div key={item.label} className="flex-1 flex flex-col items-center gap-1.5 h-full justify-end">
+                  <span className={`text-[10px] font-semibold ${isDark ? 'text-[#A9B8CA]' : 'text-[#355783]'}`}>
+                    {item.count > 0 ? item.count : ''}
+                  </span>
+                  <div
+                    className="w-full max-w-[36px] rounded-t-lg transition-all duration-500 bg-gradient-to-t from-[#1D3155] to-[#355783]"
+                    style={{ height: `${Math.max(pct, item.count > 0 ? 8 : 2)}%`, opacity: item.count > 0 ? 1 : 0.25 }}
+                    title={`${item.label}: ${item.count} surat`}
+                  />
+                  <span className={`text-[10px] font-medium ${isDark ? 'text-[#A9B8CA]' : 'text-[#355783]'}`}>
+                    {item.label}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      );
+    };
+
+    const Modal = ({ isOpen, onClose, title, subtitle, children, size = 'lg', isDark }) => {
+      if (!isOpen) return null;
+      const sizeClass = size === 'sm' ? 'max-w-md' : size === 'xl' ? 'max-w-5xl' : 'max-w-2xl';
+      return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#101C35]/75 backdrop-blur-sm overflow-y-auto">
+          <div className={`w-full ${sizeClass} rounded-2xl border shadow-2xl overflow-hidden my-8 ${isDark ? 'bg-[#101C35] border-[#355783]/60 text-[#E8EDF4]' : 'bg-[#FFFFFF] border-[#A9B8CA]/60 text-[#101C35]'}`}>
+            <div className={`flex items-center justify-between px-6 py-4 border-b ${isDark ? 'border-[#1D3155] bg-[#1D3155]/40' : 'border-[#A9B8CA]/40 bg-[#E8EDF4]/60'}`}>
+              <div>
+                <h3 className="text-lg font-semibold tracking-tight">{title}</h3>
+                {subtitle && <p className={`text-xs mt-0.5 ${isDark ? 'text-[#A9B8CA]' : 'text-[#355783]'}`}>{subtitle}</p>}
+              </div>
+              <button onClick={onClose} className={`p-2 rounded-lg transition-colors ${isDark ? 'text-[#A9B8CA] hover:bg-[#1D3155]' : 'text-[#355783] hover:bg-[#E8EDF4]'}`}>
+                <LucideIcon name="x" className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 max-h-[78vh] overflow-y-auto">{children}</div>
+          </div>
+        </div>
+      );
+    };
+
+    function App() {
+      const [state, setState] = useState(() => {
+        try {
+          const saved = localStorage.getItem(STORAGE_KEY);
+          if (saved) return { ...INITIAL_DATA, ...JSON.parse(saved) };
+        } catch (e) {}
+        return INITIAL_DATA;
+      });
+
+      const [cloudStatus, setCloudStatus] = useState('connecting');
+      const isRemoteUpdate = useRef(false);
+
+      useEffect(() => {
+        let unsubscribe = null;
+        const connectFirebase = () => {
+          if (!window.siratFirebase) {
+            setCloudStatus('error');
+            return;
+          }
+          const { db, doc, onSnapshot } = window.siratFirebase;
+          const docRef = doc(db, FIRESTORE_DOC_PATH[0], FIRESTORE_DOC_PATH[1]);
+          unsubscribe = onSnapshot(
+            docRef,
+            (snapshot) => {
+              setCloudStatus('online');
+              if (snapshot.exists()) {
+                isRemoteUpdate.current = true;
+                setState((prev) => ({ ...INITIAL_DATA, ...prev, ...snapshot.data() }));
+              }
+            },
+            () => setCloudStatus('error')
+          );
+        };
+        if (window.siratFirebase) {
+          connectFirebase();
+        } else {
+          window.addEventListener('sirat-firebase-ready', connectFirebase, { once: true });
+        }
+        return () => {
+          if (unsubscribe) unsubscribe();
+          window.removeEventListener('sirat-firebase-ready', connectFirebase);
+        };
+      }, []);
+
+      useEffect(() => {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        } catch (e) {}
+        if (isRemoteUpdate.current) {
+          isRemoteUpdate.current = false;
+          return;
+        }
+        if (window.siratFirebase) {
+          const { db, doc, setDoc } = window.siratFirebase;
+          setDoc(doc(db, FIRESTORE_DOC_PATH[0], FIRESTORE_DOC_PATH[1]), state, { merge: true }).catch(() => {});
+        }
+      }, [state]);
+
+      const isDark = state.theme === 'dark';
+      const [activeMenu, setActiveMenu] = useState('dashboard');
+      const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+      const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+      const [toast, setToast] = useState(null);
+
+      const showToast = (message, type = 'success') => {
+        setToast({ message, type });
+        setTimeout(() => setToast(null), 3200);
+      };
+
+      const addLog = (action, detail) => {
+        setState((prev) => ({
+          ...prev,
+          activityLogs: [{ id: generateId(), action, detail, createdAt: new Date().toISOString() }, ...prev.activityLogs].slice(0, 100),
+        }));
+      };
+
+      // Lembaga State
+      const [instModalOpen, setInstModalOpen] = useState(false);
+      const [editingInstId, setEditingInstId] = useState(null);
+      const [instForm, setInstForm] = useState({ name: '', code: '', level: '', foundation: '', address: '', phone: '', email: '', headName: '', headTitle: '', headId: '' });
+
+      const openAddInstitution = () => {
+        setEditingInstId(null);
+        setInstForm({ name: '', code: '', level: '', foundation: '', address: '', phone: '', email: '', headName: '', headTitle: '', headId: '' });
+        setInstModalOpen(true);
+      };
+
+      const handleSaveInstitution = (e) => {
+        e.preventDefault();
+        if (!instForm.name.trim() || !instForm.code.trim()) return showToast('Nama dan kode lembaga wajib diisi.', 'error');
+        if (editingInstId) {
+          setState((prev) => ({ ...prev, institutions: prev.institutions.map((i) => i.id === editingInstId ? { ...i, ...instForm } : i) }));
+          addLog('Edit Lembaga', `Memperbarui ${instForm.name}`);
+          showToast('Data lembaga diperbarui.');
+        } else {
+          const newId = generateId();
+          setState((prev) => ({
+            ...prev,
+            institutions: [...prev.institutions, { id: newId, ...instForm, isActive: true, createdAt: new Date().toISOString() }],
+            numberingConfigs: {
+              ...prev.numberingConfigs,
+              [newId]: { format: '{NO}/{KODE}/{BLN}/{THN}', startNumber: 1, digits: 3, monthFormat: 'roman', resetPolicy: 'yearly', scope: 'global' },
+            },
+          }));
+          addLog('Tambah Lembaga', `Menambahkan ${instForm.name} (${instForm.code})`);
+          showToast('Lembaga baru ditambahkan.');
+        }
+        setInstModalOpen(false);
+      };
+
+      // Jenis Surat State
+      const [editingTypeId, setEditingTypeId] = useState(null);
+      const [typeForm, setTypeForm] = useState({ name: '', code: '', description: '' });
+
+      const handleSaveLetterType = (e) => {
+        e.preventDefault();
+        if (!typeForm.name.trim() || !typeForm.code.trim()) return showToast('Nama dan kode wajib diisi.', 'error');
+        if (editingTypeId) {
+          setState((prev) => ({ ...prev, letterTypes: prev.letterTypes.map((t) => t.id === editingTypeId ? { ...t, ...typeForm } : t) }));
+          addLog('Edit Jenis Surat', typeForm.name);
+          setEditingTypeId(null);
+        } else {
+          setState((prev) => ({ ...prev, letterTypes: [...prev.letterTypes, { id: generateId(), ...typeForm }] }));
+          addLog('Tambah Jenis Surat', `${typeForm.name} (${typeForm.code})`);
+        }
+        setTypeForm({ name: '', code: '', description: '' });
+        showToast('Jenis surat disimpan.');
+      };
+
+      // Format Nomor State
+      const [selectedConfigInstId, setSelectedConfigInstId] = useState('');
+      useEffect(() => {
+        if (!selectedConfigInstId && state.institutions.length > 0) setSelectedConfigInstId(state.institutions[0].id);
+      }, [state.institutions, selectedConfigInstId]);
+
+      const currentConfig = selectedConfigInstId
+        ? state.numberingConfigs[selectedConfigInstId] || { format: '{NO}/{KODE}/{BLN}/{THN}', startNumber: 1, digits: 3, monthFormat: 'roman', resetPolicy: 'yearly', scope: 'global' }
+        : null;
+
+      const updateCurrentConfig = (patch) => {
+        if (!selectedConfigInstId) return;
+        setState((prev) => ({
+          ...prev,
+          numberingConfigs: { ...prev.numberingConfigs, [selectedConfigInstId]: { ...(prev.numberingConfigs[selectedConfigInstId] || currentConfig), ...patch } },
+        }));
+      };
+
+      // Buat Nomor Surat State
+      const [letterForm, setLetterForm] = useState({ institutionId: '', letterTypeId: '', date: new Date().toISOString().slice(0, 10), subject: '' });
+      const [issuedNumberResult, setIssuedNumberResult] = useState(null);
+      useEffect(() => {
+        if (!letterForm.institutionId && state.institutions.length > 0) {
+          setLetterForm((prev) => ({ ...prev, institutionId: state.institutions[0].id }));
+        }
+      }, [state.institutions, letterForm.institutionId]);
+
+      const handleIssueNumber = () => {
+        const inst = state.institutions.find((i) => i.id === letterForm.institutionId);
+        if (!inst) return showToast('Pilih lembaga terlebih dahulu.', 'error');
+        if (!letterForm.subject.trim()) return showToast('Perihal surat wajib diisi.', 'error');
+        const type = state.letterTypes.find((t) => t.id === letterForm.letterTypeId);
+        const config = state.numberingConfigs[inst.id] || { format: '{NO}/{KODE}/{BLN}/{THN}', startNumber: 1, digits: 3, monthFormat: 'roman', resetPolicy: 'yearly', scope: 'global' };
+        const dateObj = new Date(letterForm.date || new Date());
+        const periodKey = getPeriodKey(config.resetPolicy, dateObj);
+        const scopeKey = config.scope === 'per_type' ? type?.code || 'GEN' : 'GLOBAL';
+        const counterKey = `${inst.id}_${scopeKey}_${periodKey}`;
+        const nextSeq = (state.numberingCounters[counterKey] ?? (config.startNumber || 1) - 1) + 1;
+        const finalNumber = buildLetterNumber({ seq: nextSeq, digits: config.digits, format: config.format, institutionCode: inst.code, typeCode: type?.code || 'SRT', monthFormat: config.monthFormat, date: dateObj });
+
+        const newLetter = {
+          id: generateId(),
+          number: finalNumber,
+          institutionId: inst.id,
+          institutionCode: inst.code,
+          institutionName: inst.name,
+          letterTypeId: type?.id || '',
+          letterTypeName: type?.name || 'Umum',
+          date: letterForm.date,
+          subject: letterForm.subject,
+          status: 'issued',
+          createdAt: new Date().toISOString(),
+        };
+
+        setState((prev) => ({
+          ...prev,
+          letters: [newLetter, ...prev.letters],
+          numberingCounters: { ...prev.numberingCounters, [counterKey]: nextSeq },
+        }));
+        setIssuedNumberResult(newLetter);
+        addLog('Terbitkan Nomor', `${finalNumber} (${inst.name})`);
+        showToast(`Nomor ${finalNumber} berhasil diterbitkan!`);
+        setLetterForm((prev) => ({ ...prev, subject: '' }));
+      };
+
+      // Generator Surat AI
+      const [aiForm, setAiForm] = useState({ institutionId: '', subject: '', recipient: '', keyPoints: '' });
+      const [aiResult, setAiResult] = useState('');
+      const [aiLoading, setAiLoading] = useState(false);
+
+      const handleGenerateAI = (e) => {
+        e.preventDefault();
+        if (!aiForm.subject.trim() || !aiForm.keyPoints.trim()) return showToast('Perihal dan poin isi surat wajib diisi.', 'error');
+        setAiLoading(true);
+        setTimeout(() => {
+          const inst = state.institutions.find((i) => i.id === aiForm.institutionId);
+          setAiResult(`Assalamu'alaikum Wr. Wb.\n\nDengan hormat,\nSehubungan dengan ${aiForm.subject}, bersama ini kami ${inst?.name || 'Lembaga'} menyampaikan hal-hal sebagai berikut:\n\n${aiForm.keyPoints}\n\nDemikian surat ini kami sampaikan. Atas perhatian dan kerja sama ${aiForm.recipient || 'Bapak/Ibu'}, kami ucapkan terima kasih.\n\nWassalamu'alaikum Wr. Wb.`);
+          setAiLoading(false);
+          addLog('Generate Surat AI', aiForm.subject);
+          showToast('Draf surat AI berhasil disusun!');
+        }, 600);
+      };
+
+      // Rekap & Filter
+      const [archiveSearch, setArchiveSearch] = useState('');
+      const [archiveInstFilter, setArchiveInstFilter] = useState('ALL');
+      const filteredArchive = useMemo(() => {
+        return state.letters.filter((l) => {
+          const matchSearch = !archiveSearch || l.number.toLowerCase().includes(archiveSearch.toLowerCase()) || l.subject.toLowerCase().includes(archiveSearch.toLowerCase());
+          const matchInst = archiveInstFilter === 'ALL' || l.institutionId === archiveInstFilter;
+          return matchSearch && matchInst;
+        });
+      }, [state.letters, archiveSearch, archiveInstFilter]);
+
+      const handleExportCSV = () => {
+        const headers = ['Nomor Surat', 'Tanggal', 'Lembaga', 'Perihal', 'Status'];
+        const rows = filteredArchive.map((l) => [l.number, l.date, l.institutionCode, l.subject, l.status]);
+        const csv = [headers, ...rows].map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `rekap-surat-sirat-${new Date().toISOString().slice(0, 10)}.csv`;
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast('Rekap CSV berhasil diunduh.');
+      };
+
+      const stats = useMemo(() => {
+        const now = new Date();
+        const curMonth = now.getMonth();
+        const curYear = now.getFullYear();
+        const monthLabels = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+        return {
+          totalInstitutions: state.institutions.length,
+          activeInstitutions: state.institutions.filter((i) => i.isActive).length,
+          totalLetters: state.letters.length,
+          monthLetters: state.letters.filter((l) => { const d = new Date(l.date); return d.getFullYear() === curYear && d.getMonth() === curMonth; }).length,
+          yearLetters: state.letters.filter((l) => new Date(l.date).getFullYear() === curYear).length,
+          monthlySeries: monthLabels.map((label, idx) => ({
+            label,
+            count: state.letters.filter((l) => { const d = new Date(l.date); return d.getFullYear() === curYear && d.getMonth() === idx; }).length,
+          })),
+          byInstitution: state.institutions.map((inst) => ({
+            id: inst.id,
+            name: inst.name,
+            count: state.letters.filter((l) => l.institutionId === inst.id).length,
+          })),
+        };
+      }, [state.institutions, state.letters]);
+
+      const navGroups = [
+        { label: 'DASHBOARD', items: [{ id: 'dashboard', label: 'Dashboard', icon: 'layout-dashboard' }] },
+        { label: 'ADMINISTRASI', items: [{ id: 'lembaga', label: 'Data Lembaga', icon: 'building-2' }, { id: 'nomor-surat', label: 'Buat Nomor Surat', icon: 'hash' }] },
+        { label: 'PENGATURAN SURAT', items: [{ id: 'jenis-surat', label: 'Jenis Surat', icon: 'tags' }, { id: 'format-nomor', label: 'Format Penomoran', icon: 'sliders-horizontal' }, { id: 'template', label: 'Generator Surat AI', icon: 'sparkles' }] },
+        { label: 'LAPORAN', items: [{ id: 'statistik', label: 'Statistik', icon: 'bar-chart-3' }, { id: 'rekap', label: 'Rekap Surat', icon: 'file-spreadsheet' }] },
+        { label: 'SISTEM', items: [{ id: 'log', label: 'Log Aktivitas', icon: 'history' }] },
+      ];
+
+      const cardClass = isDark ? 'bg-[#1D3155]/45 border-[#355783]/45 text-[#E8EDF4]' : 'bg-[#FFFFFF] border-[#A9B8CA]/50 text-[#101C35] shadow-sm';
+      const inputClass = `w-full px-3.5 py-2.5 rounded-xl border text-sm outline-none transition-all focus:ring-2 focus:ring-[#355783] ${isDark ? 'bg-[#101C35]/70 border-[#355783]/60 text-[#E8EDF4] placeholder-[#A9B8CA]/50' : 'bg-[#E8EDF4]/40 border-[#A9B8CA] text-[#101C35] placeholder-[#355783]/50'}`;
+
+      return (
+        <div className={`min-h-screen flex transition-colors duration-300 ${isDark ? 'bg-[#101C35] text-[#E8EDF4]' : 'bg-[#E8EDF4] text-[#101C35]'}`}>
+          {toast && (
+            <div className="fixed bottom-5 right-5 z-[100] max-w-sm w-full px-4 sm:px-0">
+              <div className="flex items-center gap-3 p-4 rounded-xl shadow-2xl border bg-[#101C35] border-[#355783] text-[#E8EDF4] text-sm">
+                <LucideIcon name={toast.type === 'error' ? 'alert-circle' : 'check-circle-2'} className="w-5 h-5 text-[#A9B8CA]" />
+                <span className="flex-1">{toast.message}</span>
+              </div>
+            </div>
+          )}
+
+          {mobileMenuOpen && <div className="fixed inset-0 z-40 bg-[#101C35]/70 backdrop-blur-sm lg:hidden" onClick={() => setMobileMenuOpen(false)} />}
+
+          <aside className={`fixed lg:sticky top-0 left-0 z-50 h-screen flex flex-col border-r transition-all duration-300 ${sidebarCollapsed ? 'lg:w-20' : 'lg:w-64'} ${mobileMenuOpen ? 'translate-x-0 w-64' : '-translate-x-full lg:translate-x-0'} ${isDark ? 'bg-gradient-to-b from-[#101C35] to-[#1D3155]/90 border-[#355783]/40' : 'bg-[#FFFFFF] border-[#A9B8CA]/50 shadow-lg'}`}>
+            <div className={`h-16 flex items-center justify-between px-4 border-b ${isDark ? 'border-[#355783]/30' : 'border-[#E8EDF4]'}`}>
+              <div className="flex items-center gap-3 overflow-hidden">
+                <SiratLogo className="w-9 h-9 shrink-0" />
+                {!sidebarCollapsed && (
+                  <div className="truncate">
+                    <p className="font-bold text-lg leading-none">SIRAT</p>
+                    <p className={`text-[10px] mt-1 tracking-wider uppercase ${isDark ? 'text-[#A9B8CA]' : 'text-[#355783]'}`}>Smart Letter Admin</p>
+                  </div>
+                )}
+              </div>
+              <button onClick={() => setMobileMenuOpen(false)} className="lg:hidden p-1.5 rounded-lg text-[#A9B8CA]">
+                <LucideIcon name="x" className="w-5 h-5" />
+              </button>
+            </div>
+
+            <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+              {navGroups.map((group) => (
+                <div key={group.label}>
+                  {!sidebarCollapsed && <p className={`px-3 mb-2 text-[10px] font-bold tracking-widest uppercase ${isDark ? 'text-[#A9B8CA]/70' : 'text-[#355783]/70'}`}>{group.label}</p>}
+                  <div className="space-y-1">
+                    {group.items.map((item) => {
+                      const active = activeMenu === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          onClick={() => { setActiveMenu(item.id); setMobileMenuOpen(false); }}
+                          className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all ${active ? 'bg-gradient-to-r from-[#1D3155] to-[#355783] text-[#E8EDF4] shadow-md' : isDark ? 'text-[#A9B8CA] hover:bg-[#1D3155]/60 hover:text-[#E8EDF4]' : 'text-[#1D3155] hover:bg-[#E8EDF4]'} ${sidebarCollapsed ? 'justify-center' : ''}`}
+                        >
+                          <LucideIcon name={item.icon} className="w-4 h-4" />
+                          {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </nav>
+
+            <div className={`p-3 border-t ${isDark ? 'border-[#355783]/30' : 'border-[#E8EDF4]'}`}>
+              <button onClick={() => setSidebarCollapsed(!sidebarCollapsed)} className={`hidden lg:flex w-full items-center gap-3 px-3 py-2 rounded-xl text-xs font-medium ${isDark ? 'text-[#A9B8CA]/70 hover:text-[#E8EDF4]' : 'text-[#355783]/70 hover:text-[#101C35]'} ${sidebarCollapsed ? 'justify-center' : ''}`}>
+                <LucideIcon name={sidebarCollapsed ? 'chevron-right' : 'chevron-left'} className="w-4 h-4" />
+                {!sidebarCollapsed && <span>Perkecil Sidebar</span>}
+              </button>
+            </div>
+          </aside>
+
+          <div className="flex-1 flex flex-col min-w-0">
+            <header className={`sticky top-0 z-30 h-16 px-4 sm:px-6 flex items-center justify-between border-b backdrop-blur-md ${isDark ? 'bg-[#101C35]/85 border-[#355783]/35' : 'bg-[#FFFFFF]/85 border-[#A9B8CA]/40'}`}>
+              <div className="flex items-center gap-3">
+                <button onClick={() => setMobileMenuOpen(true)} className="lg:hidden p-2 rounded-xl hover:bg-[#355783]/20">
+                  <LucideIcon name="menu" className="w-5 h-5" />
+                </button>
+                <div>
+                  <h2 className="text-sm sm:text-base font-semibold">
+                    {navGroups.flatMap((g) => g.items).find((i) => i.id === activeMenu)?.label || 'Dashboard'}
+                  </h2>
+                  <p className={`text-[11px] hidden sm:block ${isDark ? 'text-[#A9B8CA]' : 'text-[#355783]'}`}>
+                    Satu Sistem, Banyak Lembaga, Administrasi Lebih Mudah.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 sm:gap-3">
+                <span className={`hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium border ${isDark ? 'bg-[#1D3155]/60 border-[#355783]/50 text-[#A9B8CA]' : 'bg-[#E8EDF4] border-[#A9B8CA]/60 text-[#1D3155]'}`}>
+                  <LucideIcon name="database" className="w-3.5 h-3.5" />
+                  {cloudStatus === 'online' ? 'Terhubung ke Firebase Cloud' : cloudStatus === 'connecting' ? 'Menghubungkan Firebase...' : 'Mode Lokal (Offline)'}
+                </span>
+                <button onClick={() => setState((prev) => ({ ...prev, theme: isDark ? 'light' : 'dark' }))} className={`p-2 rounded-xl border ${isDark ? 'border-[#355783]/50 hover:bg-[#1D3155] text-[#A9B8CA]' : 'border-[#A9B8CA]/60 hover:bg-[#E8EDF4] text-[#1D3155]'}`}>
+                  <LucideIcon name={isDark ? 'sun' : 'moon'} className="w-4 h-4" />
+                </button>
+              </div>
+            </header>
+
+            <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-6">
+              {activeMenu === 'dashboard' && (
+                <div className="space-y-6">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    {[
+                      { label: 'Total Lembaga', value: stats.totalInstitutions, sub: `${stats.activeInstitutions} aktif`, icon: 'building-2' },
+                      { label: 'Total Surat Terdaftar', value: stats.totalLetters, sub: 'Semua lembaga', icon: 'file-text' },
+                      { label: 'Surat Bulan Ini', value: stats.monthLetters, sub: new Date().toLocaleDateString('id-ID', { month: 'long', year: 'numeric' }), icon: 'calendar' },
+                      { label: 'Total Surat Tahun Ini', value: stats.yearLetters, sub: `Tahun ${new Date().getFullYear()}`, icon: 'layers' },
+                    ].map((stat) => (
+                      <div key={stat.label} className={`p-5 rounded-2xl border ${cardClass}`}>
+                        <div className="flex items-start justify-between">
+                          <div>
+                            <p className={`text-xs font-medium ${isDark ? 'text-[#A9B8CA]' : 'text-[#355783]'}`}>{stat.label}</p>
+                            <p className="text-3xl font-bold mt-2">{stat.value}</p>
+                            <p className={`text-[11px] mt-1 ${isDark ? 'text-[#A9B8CA]/70' : 'text-[#355783]/70'}`}>{stat.sub}</p>
+                          </div>
+                          <div className="p-3 rounded-xl bg-gradient-to-br from-[#1D3155] to-[#355783] text-[#E8EDF4]">
+                            <LucideIcon name={stat.icon} className="w-5 h-5" />
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {state.institutions.length === 0 ? (
+                    <div className={`rounded-3xl border p-10 text-center flex flex-col items-center ${cardClass}`}>
+                      <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-[#1D3155] to-[#355783] flex items-center justify-center text-[#E8EDF4] mb-5">
+                        <LucideIcon name="building-2" className="w-10 h-10" />
+                      </div>
+                      <h3 className="text-xl font-bold">Belum ada lembaga yang terdaftar</h3>
+                      <p className={`mt-2 max-w-md text-sm ${isDark ? 'text-[#A9B8CA]' : 'text-[#355783]'}`}>
+                        Belum ada lembaga yang terdaftar. Tambahkan lembaga untuk mulai menggunakan SIRAT.
+                      </p>
+                      <button onClick={openAddInstitution} className="mt-6 inline-flex items-center gap-2 px-6 py-3 rounded-xl font-semibold text-sm text-[#E8EDF4] bg-gradient-to-r from-[#1D3155] to-[#355783] shadow-lg">
+                        <LucideIcon name="plus" className="w-4 h-4" />
+                        TAMBAH LEMBAGA
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                      <div className={`lg:col-span-2 p-6 rounded-2xl border ${cardClass}`}>
+                        <h3 className="font-semibold mb-4">Grafik Surat per Bulan ({new Date().getFullYear()})</h3>
+                        <MonthlyBarChart data={stats.monthlySeries} isDark={isDark} />
+                      </div>
+                      <div className={`p-6 rounded-2xl border ${cardClass}`}>
+                        <h3 className="font-semibold mb-4">Distribusi per Lembaga</h3>
+                        <div className="space-y-3">
+                          {stats.byInstitution.map((item) => (
+                            <div key={item.id} className="flex items-center justify-between text-xs">
+                              <span className="truncate max-w-[180px]">{item.name}</span>
+                              <span className="font-bold font-mono">{item.count}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {activeMenu === 'lembaga' && (
+                <div className="space-y-6">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div>
+                      <h2 className="text-xl font-bold">Data Lembaga</h2>
+                      <p className={`text-xs ${isDark ? 'text-[#A9B8CA]' : 'text-[#355783]'}`}>Kelola daftar lembaga dan kode surat masing-masing.</p>
+                    </div>
+                    <button onClick={openAddInstitution} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold text-[#E8EDF4] bg-gradient-to-r from-[#1D3155] to-[#355783] shadow-lg">
+                      <LucideIcon name="plus" className="w-4 h-4" /> Tambah Lembaga
+                    </button>
+                  </div>
+                  {state.institutions.length === 0 ? (
+                    <div className={`p-10 rounded-2xl border text-center ${cardClass}`}>
+                      <p className="font-semibold">Belum ada lembaga terdaftar.</p>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                      {state.institutions.map((inst) => (
+                        <div key={inst.id} className={`p-5 rounded-2xl border flex flex-col gap-4 ${cardClass}`}>
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-[#1D3155] to-[#355783] text-[#E8EDF4] flex items-center justify-center text-xs font-bold shrink-0">
+                                {inst.code.slice(0, 3)}
+                              </div>
+                              <div className="min-w-0">
+                                <h3 className="font-bold text-sm truncate">{inst.name}</h3>
+                                <p className={`text-xs font-mono ${isDark ? 'text-[#A9B8CA]' : 'text-[#355783]'}`}>{inst.code}</p>
+                              </div>
+                            </div>
+                            <span className={`text-[10px] px-2.5 py-0.5 rounded-full font-semibold ${inst.isActive ? 'bg-[#355783] text-[#E8EDF4]' : 'bg-[#A9B8CA]/20 text-[#A9B8CA]'}`}>
+                              {inst.isActive ? 'Aktif' : 'Nonaktif'}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between pt-3 border-t border-[#355783]/20">
+                            <button onClick={() => { setEditingInstId(inst.id); setInstForm(inst); setInstModalOpen(true); }} className="p-2 rounded-lg hover:bg-[#355783]/20">
+                              <LucideIcon name="edit-3" className="w-4 h-4" />
+                            </button>
+                            <button
+                              onClick={() => setState((prev) => ({ ...prev, institutions: prev.institutions.map((i) => i.id === inst.id ? { ...i, isActive: !i.isActive } : i) }))}
+                              className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold border ${isDark ? 'border-[#355783]/60' : 'border-[#A9B8CA]'}`}
+                            >
+                              {inst.isActive ? 'Nonaktifkan' : 'Aktifkan'}
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {activeMenu === 'nomor-surat' && (
+                <div className="space-y-6">
+                  <div>
+                    <h2 className="text-xl font-bold">Buat Nomor Surat</h2>
+                    <p className={`text-xs ${isDark ? 'text-[#A9B8CA]' : 'text-[#355783]'}`}>Khusus menerbitkan nomor surat resmi secara otomatis.</p>
+                  </div>
+                  {state.institutions.length === 0 ? (
+                    <div className={`p-10 rounded-2xl border text-center ${cardClass}`}>
+                      <p className="font-semibold">Tambahkan lembaga terlebih dahulu.</p>
+                      <button onClick={openAddInstitution} className="mt-4 px-5 py-2.5 rounded-xl text-sm font-semibold text-[#E8EDF4] bg-gradient-to-r from-[#1D3155] to-[#355783]">Tambah Lembaga</button>
+                    </div>
+                  ) : (
+                    <div className={`p-6 rounded-2xl border space-y-5 ${cardClass}`}>
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div>
+                          <label className="text-xs font-semibold block mb-1.5">Lembaga</label>
+                          <select value={letterForm.institutionId} onChange={(e) => setLetterForm({ ...letterForm, institutionId: e.target.value })} className={inputClass}>
+                            {state.institutions.map((i) => <option key={i.id} value={i.id} className="text-[#101C35]">{i.name} ({i.code})</option>)}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="text-xs font-semibold block mb-1.5">Jenis Surat</label>
+                          <select value={letterForm.letterTypeId} onChange={(e) => setLetterForm({ ...letterForm, letterTypeId: e.target.value })} className={inputClass}>
+                            <option value="" className="text-[#101C35]">-- Umum / Tanpa Kode --</option>
+                            {state.letterTypes.map((t) => <option key={t.id} value={t.id} className="text-[#101C35]">{t.name} ({t.code})</option>)}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="text-xs font-semibold block mb-1.5">Tanggal Surat</label>
+                          <input type="date" value={letterForm.date} onChange={(e) => setLetterForm({ ...letterForm, date: e.target.value })} className={inputClass} />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="text-xs font-semibold block mb-1.5">Perihal</label>
+                        <input type="text" value={letterForm.subject} onChange={(e) => setLetterForm({ ...letterForm, subject: e.target.value })} placeholder="Contoh: Undangan Rapat Koordinasi" className={inputClass} />
+                      </div>
+                      <div className="flex justify-end">
+                        <button onClick={handleIssueNumber} className="px-6 py-2.5 rounded-xl text-sm font-semibold text-[#E8EDF4] bg-gradient-to-r from-[#1D3155] to-[#355783] shadow-lg">Terbitkan Nomor Surat</button>
+                      </div>
+                      {issuedNumberResult && (
+                        <div className="mt-4 p-5 rounded-2xl border border-[#355783] bg-gradient-to-br from-[#101C35] to-[#1D3155] text-[#E8EDF4] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                          <div>
+                            <p className="text-[11px] uppercase tracking-wider text-[#A9B8CA]">Nomor Surat Berhasil Diterbitkan</p>
+                            <p className="font-mono text-2xl font-bold mt-1">{issuedNumberResult.number}</p>
+                            <p className="text-xs text-[#A9B8CA] mt-1">{issuedNumberResult.institutionName} • {issuedNumberResult.subject}</p>
+                          </div>
+                          <button onClick={() => showToast(copyToClipboard(issuedNumberResult.number) ? 'Nomor surat disalin!' : 'Gagal menyalin.', 'success')} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold bg-[#355783] text-[#E8EDF4]">
+                            <LucideIcon name="copy" className="w-4 h-4" /> Salin Nomor
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {activeMenu === 'jenis-surat' && (
+                <div className="space-y-6">
+                  <h2 className="text-xl font-bold">Manajemen Jenis Surat</h2>
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                    <form onSubmit={handleSaveLetterType} className={`p-5 rounded-2xl border space-y-4 h-fit ${cardClass}`}>
+                      <h3 className="font-semibold">{editingTypeId ? 'Edit Jenis Surat' : 'Tambah Jenis Surat'}</h3>
+                      <input type="text" value={typeForm.name} onChange={(e) => setTypeForm({ ...typeForm, name: e.target.value })} placeholder="Nama Jenis Surat" className={inputClass} />
+                      <input type="text" value={typeForm.code} onChange={(e) => setTypeForm({ ...typeForm, code: e.target.value.toUpperCase() })} placeholder="Kode (cth: SK)" className={inputClass} />
+                      <button type="submit" className="w-full py-2.5 rounded-xl text-sm font-semibold text-[#E8EDF4] bg-gradient-to-r from-[#1D3155] to-[#355783]">Simpan</button>
+                    </form>
+                    <div className="lg:col-span-2 space-y-4">
+                      <div className={`p-4 rounded-2xl border flex flex-wrap gap-2 ${cardClass}`}>
+                        {DEFAULT_LETTER_TYPES_SUGGESTIONS.map((sug) => (
+                          <button key={sug.code} onClick={() => {
+                            if (state.letterTypes.some((t) => t.code === sug.code)) return showToast('Kode sudah ada', 'error');
+                            setState((prev) => ({ ...prev, letterTypes: [...prev.letterTypes, { id: generateId(), ...sug }] }));
+                            showToast(`${sug.name} ditambahkan.`);
+                          }} className={`text-xs px-3 py-1.5 rounded-lg border ${isDark ? 'border-[#355783]/60' : 'border-[#A9B8CA]'}`}>
+                            + {sug.name} ({sug.code})
+                          </button>
+                        ))}
+                      </div>
+                      <div className={`rounded-2xl border overflow-hidden ${cardClass}`}>
+                        <table className="w-full text-sm text-left">
+                          <thead className={isDark ? 'bg-[#101C35]/70 text-[#A9B8CA]' : 'bg-[#E8EDF4] text-[#1D3155]'}>
+                            <tr><th className="px-4 py-3 text-xs">Kode</th><th className="px-4 py-3 text-xs">Nama</th><th className="px-4 py-3 text-xs text-right">Aksi</th></tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#355783]/20">
+                            {state.letterTypes.map((t) => (
+                              <tr key={t.id}>
+                                <td className="px-4 py-3 font-mono font-bold text-xs">{t.code}</td>
+                                <td className="px-4 py-3">{t.name}</td>
+                                <td className="px-4 py-3 text-right">
+                                  <button onClick={() => setState((prev) => ({ ...prev, letterTypes: prev.letterTypes.filter((x) => x.id !== t.id) }))} className="p-1.5 rounded-lg hover:bg-[#355783]/20">
+                                    <LucideIcon name="trash-2" className="w-4 h-4" />
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {activeMenu === 'format-nomor' && (
+                <div className="space-y-6">
+                  <h2 className="text-xl font-bold">Format Penomoran Otomatis</h2>
+                  {state.institutions.length === 0 ? (
+                    <div className={`p-10 rounded-2xl border text-center ${cardClass}`}><p>Tambahkan lembaga terlebih dahulu.</p></div>
+                  ) : (
+                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                      <div className={`lg:col-span-2 p-6 rounded-2xl border space-y-4 ${cardClass}`}>
+                        <select value={selectedConfigInstId} onChange={(e) => setSelectedConfigInstId(e.target.value)} className={inputClass}>
+                          {state.institutions.map((i) => <option key={i.id} value={i.id} className="text-[#101C35]">{i.name} ({i.code})</option>)}
+                        </select>
+                        {currentConfig && (
+                          <>
+                            <input type="text" value={currentConfig.format} onChange={(e) => updateCurrentConfig({ format: e.target.value })} className={`${inputClass} font-mono`} />
+                            <div className="grid grid-cols-2 gap-4">
+                              <input type="number" min={1} value={currentConfig.startNumber} onChange={(e) => updateCurrentConfig({ startNumber: Number(e.target.value) })} className={inputClass} placeholder="Nomor Awal" />
+                              <input type="number" min={1} max={6} value={currentConfig.digits} onChange={(e) => updateCurrentConfig({ digits: Number(e.target.value) })} className={inputClass} placeholder="Digit" />
+                            </div>
+                          </>
+                        )}
+                      </div>
+                      <div className={`p-6 rounded-2xl border h-fit ${cardClass}`}>
+                        <h3 className="font-semibold text-sm mb-3">Preview Nomor</h3>
+                        {currentConfig && (
+                          <div className="p-4 rounded-xl bg-gradient-to-br from-[#101C35] to-[#1D3155] border border-[#355783] text-center font-mono font-bold text-[#E8EDF4]">
+                            {buildLetterNumber({ seq: currentConfig.startNumber || 1, digits: currentConfig.digits || 3, format: currentConfig.format, institutionCode: state.institutions.find((i) => i.id === selectedConfigInstId)?.code || 'LEMB', typeCode: state.letterTypes[0]?.code || 'SK', monthFormat: currentConfig.monthFormat })}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {activeMenu === 'template' && (
+                <div className="space-y-6">
+                  <h2 className="text-xl font-bold flex items-center gap-2"><LucideIcon name="sparkles" className="w-5 h-5" /> Generator Surat AI</h2>
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <form onSubmit={handleGenerateAI} className={`p-6 rounded-2xl border space-y-4 ${cardClass}`}>
+                      <select value={aiForm.institutionId} onChange={(e) => setAiForm({ ...aiForm, institutionId: e.target.value })} className={inputClass}>
+                        <option value="" className="text-[#101C35]">-- Pilih Lembaga --</option>
+                        {state.institutions.map((i) => <option key={i.id} value={i.id} className="text-[#101C35]">{i.name}</option>)}
+                      </select>
+                      <input type="text" value={aiForm.subject} onChange={(e) => setAiForm({ ...aiForm, subject: e.target.value })} placeholder="Perihal *" className={inputClass} />
+                      <input type="text" value={aiForm.recipient} onChange={(e) => setAiForm({ ...aiForm, recipient: e.target.value })} placeholder="Tujuan Surat" className={inputClass} />
+                      <textarea rows={4} value={aiForm.keyPoints} onChange={(e) => setAiForm({ ...aiForm, keyPoints: e.target.value })} placeholder="Poin-poin isi surat *" className={inputClass} />
+                      <button type="submit" disabled={aiLoading} className="w-full py-2.5 rounded-xl text-sm font-semibold text-[#E8EDF4] bg-gradient-to-r from-[#1D3155] to-[#355783]">
+                        {aiLoading ? 'Menyusun Draf...' : 'Generate Surat dengan AI'}
+                      </button>
+                    </form>
+                    <div className={`p-6 rounded-2xl border flex flex-col gap-4 ${cardClass}`}>
+                      <h3 className="font-semibold">Hasil Draf AI</h3>
+                      <textarea rows={10} value={aiResult} onChange={(e) => setAiResult(e.target.value)} placeholder="Hasil draf surat akan muncul di sini..." className={`${inputClass} flex-1`} />
+                      {aiResult && (
+                        <button onClick={() => showToast(copyToClipboard(aiResult) ? 'Draf surat disalin!' : 'Gagal menyalin.')} className="w-full py-2.5 rounded-xl text-sm font-semibold text-[#E8EDF4] bg-gradient-to-r from-[#1D3155] to-[#355783]">
+                          Salin Draf Surat
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {activeMenu === 'rekap' && (
+                <div className="space-y-5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <h2 className="text-xl font-bold">Rekap Surat</h2>
+                    <button onClick={handleExportCSV} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold text-[#E8EDF4] bg-gradient-to-r from-[#1D3155] to-[#355783]">
+                      <LucideIcon name="download" className="w-4 h-4" /> Ekspor CSV
+                    </button>
+                  </div>
+                  <div className={`p-4 rounded-2xl border grid grid-cols-1 sm:grid-cols-2 gap-3 ${cardClass}`}>
+                    <input type="text" value={archiveSearch} onChange={(e) => setArchiveSearch(e.target.value)} placeholder="Cari nomor atau perihal..." className={inputClass} />
+                    <select value={archiveInstFilter} onChange={(e) => setArchiveInstFilter(e.target.value)} className={inputClass}>
+                      <option value="ALL" className="text-[#101C35]">Semua Lembaga</option>
+                      {state.institutions.map((i) => <option key={i.id} value={i.id} className="text-[#101C35]">{i.name}</option>)}
+                    </select>
+                  </div>
+                  <div className={`rounded-2xl border overflow-hidden ${cardClass}`}>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-sm text-left">
+                        <thead className={isDark ? 'bg-[#101C35]/70 text-[#A9B8CA]' : 'bg-[#E8EDF4] text-[#1D3155]'}>
+                          <tr>
+                            <th className="px-4 py-3 text-xs">Nomor Surat</th>
+                            <th className="px-4 py-3 text-xs">Tanggal</th>
+                            <th className="px-4 py-3 text-xs">Lembaga</th>
+                            <th className="px-4 py-3 text-xs">Perihal</th>
+                            <th className="px-4 py-3 text-xs text-right">Aksi</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#355783]/20">
+                          {filteredArchive.length === 0 ? (
+                            <tr><td colSpan={5} className="px-4 py-8 text-center text-xs text-[#A9B8CA]">Belum ada data surat.</td></tr>
+                          ) : (
+                            filteredArchive.map((l) => (
+                              <tr key={l.id}>
+                                <td className="px-4 py-3 font-mono text-xs font-semibold">{l.number}</td>
+                                <td className="px-4 py-3 text-xs">{formatDateID(l.date)}</td>
+                                <td className="px-4 py-3 text-xs">{l.institutionCode}</td>
+                                <td className="px-4 py-3 font-medium">{l.subject}</td>
+                                <td className="px-4 py-3 text-right">
+                                  <button onClick={() => showToast(copyToClipboard(l.number) ? `Nomor ${l.number} disalin!` : 'Gagal menyalin.')} className="p-1.5 rounded-lg hover:bg-[#355783]/20" title="Salin Nomor Surat">
+                                    <LucideIcon name="copy" className="w-4 h-4" />
+                                  </button>
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {activeMenu === 'statistik' && (
+                <div className="space-y-6">
+                  <h2 className="text-xl font-bold">Statistik & Laporan</h2>
+                  <div className={`p-6 rounded-2xl border ${cardClass}`}>
+                    <h3 className="font-semibold mb-4">Tren Surat Bulanan ({new Date().getFullYear()})</h3>
+                    <MonthlyBarChart data={stats.monthlySeries} isDark={isDark} />
+                  </div>
+                </div>
+              )}
+
+              {activeMenu === 'log' && (
+                <div className="space-y-5">
+                  <h2 className="text-xl font-bold">Log Aktivitas</h2>
+                  <div className={`rounded-2xl border divide-y divide-[#355783]/20 ${cardClass}`}>
+                    {state.activityLogs.length === 0 ? (
+                      <p className="p-8 text-center text-xs text-[#A9B8CA]">Belum ada log aktivitas.</p>
+                    ) : (
+                      state.activityLogs.map((log) => (
+                        <div key={log.id} className="p-4 flex justify-between text-xs">
+                          <div><span className="font-semibold">{log.action}</span> — <span className="text-[#A9B8CA]">{log.detail}</span></div>
+                          <span className="text-[#A9B8CA]">{formatDateTimeID(log.createdAt)}</span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </main>
+          </div>
+
+          <Modal isOpen={instModalOpen} onClose={() => setInstModalOpen(false)} title={editingInstId ? 'Edit Lembaga' : 'Tambah Lembaga Baru'} isDark={isDark}>
+            <form onSubmit={handleSaveInstitution} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <input type="text" required value={instForm.name} onChange={(e) => setInstForm({ ...instForm, name: e.target.value })} placeholder="Nama Lembaga *" className={inputClass} />
+                <input type="text" required value={instForm.code} onChange={(e) => setInstForm({ ...instForm, code: e.target.value.toUpperCase() })} placeholder="Kode Lembaga *" className={`${inputClass} font-mono`} />
+                <input type="text" value={instForm.level} onChange={(e) => setInstForm({ ...instForm, level: e.target.value })} placeholder="Jenjang / Jenis" className={inputClass} />
+                <input type="text" value={instForm.foundation} onChange={(e) => setInstForm({ ...instForm, foundation: e.target.value })} placeholder="Nama Yayasan" className={inputClass} />
+              </div>
+              <textarea rows={2} value={instForm.address} onChange={(e) => setInstForm({ ...instForm, address: e.target.value })} placeholder="Alamat Lengkap" className={inputClass} />
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setInstModalOpen(false)} className="px-4 py-2 rounded-xl text-sm border border-[#A9B8CA]">Batal</button>
+                <button type="submit" className="px-6 py-2 rounded-xl text-sm font-semibold text-[#E8EDF4] bg-gradient-to-r from-[#1D3155] to-[#355783]">Simpan</button>
+              </div>
+            </form>
+          </Modal>
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
