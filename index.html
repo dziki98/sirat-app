@@ -376,10 +376,56 @@
 
       const updateCurrentConfig = (patch) => {
         if (!selectedConfigInstId) return;
-        setState((prev) => ({
-          ...prev,
-          numberingConfigs: { ...prev.numberingConfigs, [selectedConfigInstId]: { ...(prev.numberingConfigs[selectedConfigInstId] || currentConfig), ...patch } },
-        }));
+        setState((prev) => {
+          const updatedConfig = {
+            ...(prev.numberingConfigs[selectedConfigInstId] || currentConfig),
+            ...patch,
+          };
+          return {
+            ...prev,
+            numberingConfigs: {
+              ...prev.numberingConfigs,
+              [selectedConfigInstId]: updatedConfig,
+            },
+          };
+        });
+      };
+
+      const handleSaveNumberingConfig = () => {
+        if (!selectedConfigInstId || !currentConfig) return;
+        const inst = state.institutions.find((i) => i.id === selectedConfigInstId);
+        const startNum = Math.max(1, Number(currentConfig.startNumber) || 1);
+        const digitsNum = Math.min(6, Math.max(1, Number(currentConfig.digits) || 3));
+        const dateObj = new Date();
+        const periodKey = getPeriodKey(currentConfig.resetPolicy || 'yearly', dateObj);
+        const counterKey = `${selectedConfigInstId}_GLOBAL_${periodKey}`;
+
+        setState((prev) => {
+          const nextCounters = { ...prev.numberingCounters };
+          // Hapus semua counter lama milik lembaga ini
+          Object.keys(nextCounters).forEach((key) => {
+            if (key.startsWith(`${selectedConfigInstId}_`)) {
+              delete nextCounters[key];
+            }
+          });
+          // Set counter eksplisit ke startNum - 1 agar surat berikutnya PASTI = startNum
+          nextCounters[counterKey] = startNum - 1;
+
+          return {
+            ...prev,
+            numberingConfigs: {
+              ...prev.numberingConfigs,
+              [selectedConfigInstId]: {
+                ...currentConfig,
+                startNumber: startNum,
+                digits: digitsNum,
+              },
+            },
+            numberingCounters: nextCounters,
+          };
+        });
+        addLog('Simpan Format Nomor', `Menyimpan format ${inst?.name || ''} — mulai dari nomor ${startNum}`);
+        showToast(`Pengaturan disimpan! Nomor surat berikutnya untuk ${inst?.name || 'lembaga ini'} akan dimulai dari ${String(startNum).padStart(digitsNum, '0')}.`);
       };
 
       // Buat Nomor Surat State
@@ -548,6 +594,41 @@
         });
         addLog('Reset Nomor', `Mereset urutan nomor surat untuk ${inst?.name || instId}`);
         showToast(`Nomor surat ${inst?.name || ''} berhasil direset ke nomor awal.`);
+      };
+
+      const handleDeleteLetter = (letter) => {
+        if (!letter) return;
+        setState((prev) => {
+          const remainingLetters = prev.letters.filter((l) => l.id !== letter.id);
+          const nextCounters = { ...prev.numberingCounters };
+          const instId = letter.institutionId;
+
+          if (instId) {
+            const config = prev.numberingConfigs[instId] || {
+              resetPolicy: 'yearly',
+              startNumber: 1,
+              scope: 'global',
+            };
+            const dateObj = new Date(letter.date || new Date());
+            const periodKey = getPeriodKey(config.resetPolicy || 'yearly', dateObj);
+            const scopeKey = config.scope === 'per_type' ? (letter.letterTypeName || 'GEN') : 'GLOBAL';
+            const counterKey = `${instId}_${scopeKey}_${periodKey}`;
+
+            // Kurangi counter sebanyak 1 agar nomor surat berikutnya menyesuaikan setelah penghapusan
+            if (typeof nextCounters[counterKey] === 'number') {
+              const minCounter = Math.max(0, (Number(config.startNumber) || 1) - 1);
+              nextCounters[counterKey] = Math.max(minCounter, nextCounters[counterKey] - 1);
+            }
+          }
+
+          return {
+            ...prev,
+            letters: remainingLetters,
+            numberingCounters: nextCounters,
+          };
+        });
+        addLog('Hapus Surat', `Menghapus nomor surat ${letter.number} (${letter.subject})`);
+        showToast(`Surat ${letter.number} berhasil dihapus dan urutan nomor disesuaikan.`);
       };
 
       const stats = useMemo(() => {
@@ -877,17 +958,21 @@
                             <tr><th className="px-4 py-3 text-xs">Kode</th><th className="px-4 py-3 text-xs">Nama</th><th className="px-4 py-3 text-xs text-right">Aksi</th></tr>
                           </thead>
                           <tbody className="divide-y divide-[#355783]/20">
-                            {state.letterTypes.map((t) => (
-                              <tr key={t.id}>
-                                <td className="px-4 py-3 font-mono font-bold text-xs">{t.code}</td>
-                                <td className="px-4 py-3">{t.name}</td>
-                                <td className="px-4 py-3 text-right">
-                                  <button onClick={() => setState((prev) => ({ ...prev, letterTypes: prev.letterTypes.filter((x) => x.id !== t.id) }))} className="p-1.5 rounded-lg hover:bg-[#355783]/20">
-                                    <LucideIcon name="trash-2" className="w-4 h-4" />
-                                  </button>
-                                </td>
-                              </tr>
-                            ))}
+                            {state.letterTypes.length === 0 ? (
+                              <tr><td colSpan={3} className="px-4 py-8 text-center text-xs text-[#A9B8CA]">Belum ada jenis surat.</td></tr>
+                            ) : (
+                              state.letterTypes.map((t) => (
+                                <tr key={t.id}>
+                                  <td className="px-4 py-3 font-mono font-bold text-xs">{t.code}</td>
+                                  <td className="px-4 py-3 font-medium">{t.name}</td>
+                                  <td className="px-4 py-3 text-right">
+                                    <button onClick={() => setState((prev) => ({ ...prev, letterTypes: prev.letterTypes.filter((x) => x.id !== t.id) }))} className="p-1.5 rounded-lg hover:bg-[#355783]/20 text-[#A9B8CA]">
+                                      <LucideIcon name="trash-2" className="w-4 h-4" />
+                                    </button>
+                                  </td>
+                                </tr>
+                              ))
+                            )}
                           </tbody>
                         </table>
                       </div>
@@ -904,15 +989,36 @@
                   ) : (
                     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                       <div className={`lg:col-span-2 p-6 rounded-2xl border space-y-4 ${cardClass}`}>
-                        <select value={selectedConfigInstId} onChange={(e) => setSelectedConfigInstId(e.target.value)} className={inputClass}>
-                          {state.institutions.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.code})</option>)}
-                        </select>
+                        <div>
+                          <label className="text-xs font-semibold block mb-1.5">Pilih Lembaga</label>
+                          <select value={selectedConfigInstId} onChange={(e) => setSelectedConfigInstId(e.target.value)} className={inputClass}>
+                            {state.institutions.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.code})</option>)}
+                          </select>
+                        </div>
                         {currentConfig && (
                           <>
-                            <input type="text" value={currentConfig.format} onChange={(e) => updateCurrentConfig({ format: e.target.value })} className={`${inputClass} font-mono`} />
+                            <div>
+                              <label className="text-xs font-semibold block mb-1.5">Pola Format Nomor</label>
+                              <input type="text" value={currentConfig.format} onChange={(e) => updateCurrentConfig({ format: e.target.value })} className={`${inputClass} font-mono`} />
+                            </div>
                             <div className="grid grid-cols-2 gap-4">
-                              <input type="number" min={1} value={currentConfig.startNumber} onChange={(e) => updateCurrentConfig({ startNumber: Number(e.target.value) })} className={inputClass} placeholder="Nomor Awal" />
-                              <input type="number" min={1} max={6} value={currentConfig.digits} onChange={(e) => updateCurrentConfig({ digits: Number(e.target.value) })} className={inputClass} placeholder="Digit" />
+                              <div>
+                                <label className="text-xs font-semibold block mb-1.5">Mulai dari Nomor (Nomor Awal)</label>
+                                <input type="number" min={1} value={currentConfig.startNumber} onChange={(e) => updateCurrentConfig({ startNumber: e.target.value === '' ? '' : Number(e.target.value) })} className={inputClass} placeholder="Contoh: 9" />
+                              </div>
+                              <div>
+                                <label className="text-xs font-semibold block mb-1.5">Jumlah Digit</label>
+                                <input type="number" min={1} max={6} value={currentConfig.digits} onChange={(e) => updateCurrentConfig({ digits: Number(e.target.value) })} className={inputClass} placeholder="Digit" />
+                              </div>
+                            </div>
+                            <div className="flex justify-end pt-2">
+                              <button
+                                onClick={handleSaveNumberingConfig}
+                                className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-semibold text-[#E8EDF4] bg-gradient-to-r from-[#1D3155] to-[#355783] shadow-lg"
+                              >
+                                <LucideIcon name="save" className="w-4 h-4" />
+                                Simpan Pengaturan
+                              </button>
                             </div>
                           </>
                         )}
@@ -1003,10 +1109,15 @@
                                 <td className="px-4 py-3 text-xs">{formatDateID(l.date)}</td>
                                 <td className="px-4 py-3 text-xs">{l.letterTypeName || 'Umum'}</td>
                                 <td className="px-4 py-3 font-medium">{l.subject}</td>
-                                <td className="px-4 py-3 text-right">
-                                  <button onClick={() => showToast(copyToClipboard(l.number) ? `Nomor ${l.number} disalin!` : 'Gagal menyalin.')} className="p-1.5 rounded-lg hover:bg-[#355783]/20" title="Salin Nomor Surat">
-                                    <LucideIcon name="copy" className="w-4 h-4" />
-                                  </button>
+                                <td className="px-4 py-3 text-right whitespace-nowrap">
+                                  <div className="inline-flex items-center gap-1">
+                                    <button onClick={() => showToast(copyToClipboard(l.number) ? `Nomor ${l.number} disalin!` : 'Gagal menyalin.')} className="p-1.5 rounded-lg hover:bg-[#355783]/20" title="Salin Nomor Surat">
+                                      <LucideIcon name="copy" className="w-4 h-4" />
+                                    </button>
+                                    <button onClick={() => handleDeleteLetter(l)} className="p-1.5 rounded-lg hover:bg-[#355783]/20 text-[#A9B8CA]" title="Hapus Surat">
+                                      <LucideIcon name="trash-2" className="w-4 h-4" />
+                                    </button>
+                                  </div>
                                 </td>
                               </tr>
                             ))
