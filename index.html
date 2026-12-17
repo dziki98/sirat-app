@@ -533,6 +533,7 @@
             groups[key] = {
               name: instObj?.name || l.institutionName || l.institutionCode || 'Tanpa Lembaga',
               code: instObj?.code || l.institutionCode || '-',
+              address: instObj?.address || '',
               logo: instObj?.logo || '',
               items: [],
             };
@@ -564,19 +565,31 @@
 
           docPdf.setFontSize(14);
           docPdf.setTextColor(16, 28, 53);
-          docPdf.text('Rekap Nomor Surat Keluar', textStartX, 18);
+          docPdf.text('REKAP NOMOR SURAT KELUAR', textStartX, 17);
 
           docPdf.setFontSize(11);
           docPdf.setTextColor(16, 28, 53);
-          docPdf.text(group.name, textStartX, 24);
+          docPdf.text(group.name, textStartX, 23);
 
-          docPdf.setFontSize(8.5);
+          let currentY = 23;
+          if (group.address && group.address.trim()) {
+            docPdf.setFontSize(8.5);
+            docPdf.setTextColor(71, 85, 105);
+            const maxWidth = 196 - textStartX;
+            const addrLines = docPdf.splitTextToSize(group.address.trim(), maxWidth);
+            docPdf.text(addrLines, textStartX, 27.5);
+            currentY = 27.5 + (addrLines.length - 1) * 3.8;
+          }
+
+          docPdf.setFontSize(8);
           docPdf.setTextColor(53, 87, 131);
-          docPdf.text(`Tanggal Cetak: ${formatDateID(new Date().toISOString())}`, textStartX, 29);
+          const dateY = currentY + 4.5;
+          docPdf.text(`Tanggal Cetak: ${formatDateID(new Date().toISOString())}`, textStartX, dateY);
 
+          const lineY = Math.max(32, dateY + 3);
           docPdf.setDrawColor(16, 28, 53);
           docPdf.setLineWidth(0.5);
-          docPdf.line(14, 32, 196, 32);
+          docPdf.line(14, lineY, 196, lineY);
 
           const rows = group.items.map((l, idx) => [
             idx + 1,
@@ -590,7 +603,7 @@
           docPdf.autoTable({
             head: headers,
             body: rows,
-            startY: 36,
+            startY: lineY + 4,
             styles: { fontSize: 8, cellPadding: 2.5 },
             headStyles: { fillColor: [16, 28, 53], textColor: [232, 237, 244] },
             alternateRowStyles: { fillColor: [232, 237, 244] },
