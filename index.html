@@ -67,6 +67,19 @@
     const STORAGE_KEY = 'sirat_app_state_v1';
     const FIRESTORE_DOC_PATH = ['sirat_data', 'main_state'];
     const ROMAN_MONTHS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
+    const DEFAULT_NUMBER_FORMAT = '{NO}/{JENIS}/{KODE}/{BLN}/{THN}';
+    const LEGACY_DEFAULT_NUMBER_FORMAT = '{NO}/{KODE}/{BLN}/{THN}';
+
+    function migrateNumberingConfigs(configs = {}) {
+      return Object.fromEntries(
+        Object.entries(configs).map(([id, config]) => [
+          id,
+          config?.format === LEGACY_DEFAULT_NUMBER_FORMAT
+            ? { ...config, format: DEFAULT_NUMBER_FORMAT }
+            : config,
+        ])
+      );
+    }
 
     const DEFAULT_LETTER_TYPES_SUGGESTIONS = [
       { name: 'Surat Undangan', code: 'UND', description: 'Undangan rapat, kegiatan, atau acara resmi' },
@@ -125,7 +138,7 @@
       }
     }
 
-    function buildLetterNumber({ seq, digits = 3, format = '{NO}/{KODE}/{BLN}/{THN}', institutionCode = 'LEMB', typeCode = 'SRT', monthFormat = 'roman', date = new Date() }) {
+    function buildLetterNumber({ seq, digits = 3, format = DEFAULT_NUMBER_FORMAT, institutionCode = 'LEMB', typeCode = 'SRT', monthFormat = 'roman', date = new Date() }) {
       const paddedSeq = String(seq).padStart(Number(digits) || 3, '0');
       const monthIdx = date.getMonth();
       const monthStr = monthFormat === 'roman' ? ROMAN_MONTHS[monthIdx] : String(monthIdx + 1).padStart(2, '0');
@@ -224,7 +237,10 @@
       const [state, setState] = useState(() => {
         try {
           const saved = localStorage.getItem(STORAGE_KEY);
-          if (saved) return { ...INITIAL_DATA, ...JSON.parse(saved) };
+          if (saved) {
+            const savedState = JSON.parse(saved);
+            return { ...INITIAL_DATA, ...savedState, numberingConfigs: migrateNumberingConfigs(savedState.numberingConfigs) };
+          }
         } catch (e) {}
         return INITIAL_DATA;
       });
@@ -249,7 +265,13 @@
               hasLoadedCloud.current = true;
               if (snapshot.exists()) {
                 isRemoteUpdate.current = true;
-                setState((prev) => ({ ...INITIAL_DATA, ...prev, ...snapshot.data() }));
+                const cloudState = snapshot.data();
+                setState((prev) => ({
+                  ...INITIAL_DATA,
+                  ...prev,
+                  ...cloudState,
+                  numberingConfigs: migrateNumberingConfigs(cloudState.numberingConfigs ?? prev.numberingConfigs),
+                }));
               }
             },
             () => {
@@ -342,7 +364,7 @@
             institutions: [...prev.institutions, { id: newId, ...instForm, isActive: true, createdAt: new Date().toISOString() }],
             numberingConfigs: {
               ...prev.numberingConfigs,
-              [newId]: { format: '{NO}/{KODE}/{BLN}/{THN}', startNumber: 1, digits: 3, monthFormat: 'roman', resetPolicy: 'yearly', scope: 'global' },
+              [newId]: { format: DEFAULT_NUMBER_FORMAT, startNumber: 1, digits: 3, monthFormat: 'roman', resetPolicy: 'yearly', scope: 'global' },
             },
           }));
           addLog('Tambah Lembaga', `Menambahkan ${instForm.name} (${instForm.code})`);
@@ -377,7 +399,7 @@
       }, [state.institutions, selectedConfigInstId]);
 
       const currentConfig = selectedConfigInstId
-        ? state.numberingConfigs[selectedConfigInstId] || { format: '{NO}/{KODE}/{BLN}/{THN}', startNumber: 1, digits: 3, monthFormat: 'roman', resetPolicy: 'yearly', scope: 'global' }
+        ? state.numberingConfigs[selectedConfigInstId] || { format: DEFAULT_NUMBER_FORMAT, startNumber: 1, digits: 3, monthFormat: 'roman', resetPolicy: 'yearly', scope: 'global' }
         : null;
 
       const updateCurrentConfig = (patch) => {
@@ -448,7 +470,7 @@
         if (!inst) return showToast('Pilih lembaga terlebih dahulu.', 'error');
         if (!letterForm.subject.trim()) return showToast('Perihal surat wajib diisi.', 'error');
         const type = state.letterTypes.find((t) => t.id === letterForm.letterTypeId);
-        const config = state.numberingConfigs[inst.id] || { format: '{NO}/{KODE}/{BLN}/{THN}', startNumber: 1, digits: 3, monthFormat: 'roman', resetPolicy: 'yearly', scope: 'global' };
+        const config = state.numberingConfigs[inst.id] || { format: DEFAULT_NUMBER_FORMAT, startNumber: 1, digits: 3, monthFormat: 'roman', resetPolicy: 'yearly', scope: 'global' };
         const dateObj = new Date(letterForm.date || new Date());
         const periodKey = getPeriodKey(config.resetPolicy, dateObj);
         const scopeKey = config.scope === 'per_type' ? type?.code || 'GEN' : 'GLOBAL';
